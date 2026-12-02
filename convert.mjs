@@ -133,8 +133,9 @@ ${extraBody}</body>
 
 // ── Post conversion ────────────────────────────────
 
-function convertPost(filePath) {
+function convertPost(filePath, { skipEmpty = false } = {}) {
   const raw = readFileSync(filePath, 'utf-8');
+  if (skipEmpty && !raw.trim()) return null;
   const { data: frontmatter, content } = matter(raw);
   const slug = basename(filePath, '.md');
 
@@ -165,7 +166,7 @@ function convertPost(filePath) {
       <time>${dateFormatted}</time><span>, ${readingTime}분</span>
     </div>
     <div class="post-spacer"></div>
-    <div>
+    <div class="post-content">
       ${htmlContent}
     </div>
 
@@ -258,7 +259,7 @@ if (args.includes('--all')) {
   const postFiles = readdirSync(CONTENT_DIR)
     .filter(f => f.endsWith('.md') && f !== 'index.md')
     .map(f => join(CONTENT_DIR, f));
-  const posts = postFiles.map(f => convertPost(f));
+  const posts = postFiles.map(f => convertPost(f, { skipEmpty: true })).filter(Boolean);
   posts
     .sort((a, b) => new Date(b.pubDate) - new Date(a.pubDate))
     .forEach(p => console.log(`  ✓ posts/${p.slug}`));

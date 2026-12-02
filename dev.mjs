@@ -59,7 +59,8 @@ function scheduleConvert(filename) {
 for (const dir of WATCH_DIRS) {
   if (!existsSync(dir)) continue;
   watch(dir, { recursive: true }, (_event, filename) => {
-    if (filename) scheduleConvert(`${dir}/${filename}`);
+    if (!filename || (dir === 'css' && /^generated-fonts(\.[0-9a-f]+)?\.css$/.test(filename))) return;
+    scheduleConvert(`${dir}/${filename}`);
   });
 }
 
