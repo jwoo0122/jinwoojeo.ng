@@ -6,9 +6,10 @@ export class SiteLayout extends HTMLElement {
       <style>
         :host {
           display: block;
+          box-sizing: border-box;
           width: 100%;
+          max-width: 36rem;
           padding: 1rem;
-          width: fit-content;
         }
         .header {
           font-size: 1.2rem;
@@ -41,14 +42,16 @@ export class SiteLayout extends HTMLElement {
         }
         .content {
           max-width: 34rem;
+          min-width: 0;
         }
 
         @media (min-width: 960px) {
           :host {
             display: grid;
-            grid-template-columns: auto auto;
+            grid-template-columns: auto minmax(0, 34rem);
             column-gap: 2rem;
             width: fit-content;
+            max-width: 100%;
             margin-top: 3rem;
           }
           .header {

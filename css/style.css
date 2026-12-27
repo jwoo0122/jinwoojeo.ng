@@ -166,8 +166,13 @@ blockquote p:last-of-type::after {
 }
 
 img, picture {
+  max-width: 100%;
   margin-top: 2em;
   margin-bottom: 2em;
+}
+
+img {
+  height: auto;
 }
 
 picture {
@@ -180,6 +185,8 @@ picture > img {
 }
 
 video {
+  max-width: 100%;
+  height: auto;
   margin-top: 2em;
   margin-bottom: 2em;
 }
@@ -202,8 +209,9 @@ pre {
   margin: 1rem 0;
   font-size: .8rem;
   overflow-x: auto;
-  white-space: pre-wrap;
-  word-wrap: break-word;
+  white-space: pre;
+  overflow-wrap: normal;
+  text-align: left;
 }
 
 pre code {
@@ -346,6 +354,7 @@ h4 + * {
 
 .post-content {
   line-height: 1.755;
+  overflow-wrap: break-word;
 }
 
 /* ── Post image ──────────────────────────────────── */
