@@ -9,4 +9,6 @@ node_modules/
 index.html
 posts/
 css/generated-fonts.*.css
+css/style.*.css
+js/generated/
 fonts/subset/

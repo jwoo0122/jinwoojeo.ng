@@ -17,6 +17,7 @@ import subsetFont from 'subset-font';
 const GENERATED_POSTS_DIR = 'posts';
 const GENERATED_INDEX_FILE = 'index.html';
 const GENERATED_FONT_DIR = join('fonts', 'subset');
+const GENERATED_JS_DIR = join('js', 'generated');
 
 const FONT_SOURCES = [
   { file: 'BareunBatangOTFPro-1.woff2', weight: 300 },
@@ -44,10 +45,13 @@ function cleanGeneratedContent() {
   if (existsSync(GENERATED_FONT_DIR)) {
     rmSync(GENERATED_FONT_DIR, { recursive: true, force: true });
   }
+  if (existsSync(GENERATED_JS_DIR)) {
+    rmSync(GENERATED_JS_DIR, { recursive: true, force: true });
+  }
   const cssDir = 'css';
   if (existsSync(cssDir)) {
     for (const entry of readdirSync(cssDir)) {
-      if (/^generated-fonts(\.[0-9a-f]+)?\.css$/.test(entry)) {
+      if (/^(?:generated-fonts(?:\.[0-9a-f]+)?|style\.[0-9a-f]+)\.css$/.test(entry)) {
         rmSync(join(cssDir, entry), { force: true });
       }
     }
@@ -165,13 +169,83 @@ async function generateSubsetFonts(text) {
   return cssFileName;
 }
 
-function rewriteHtmlReferences(cssFileName) {
-  const hashedHref = `/css/${cssFileName}`;
+function generateHashedStyle() {
+  const sourceBuffer = readFileSync(join('css', 'style.css'));
+  const hash = createHash('sha256').update(sourceBuffer).digest('hex').slice(0, 10);
+  const fileName = `style.${hash}.css`;
+  const outputPath = join('css', fileName);
+  writeFileSync(outputPath, sourceBuffer);
+  console.log(`  ✓ ${outputPath}`);
+  return fileName;
+}
+
+function generateHashedScripts() {
+  mkdirSync(GENERATED_JS_DIR, { recursive: true });
+
+  const componentsDir = join('js', 'components');
+  const componentMap = new Map();
+
+  for (const entry of readdirSync(componentsDir).sort()) {
+    if (!entry.endsWith('.js')) continue;
+    const sourceBuffer = readFileSync(join(componentsDir, entry));
+    const hash = createHash('sha256').update(sourceBuffer).digest('hex').slice(0, 10);
+    const baseName = entry.slice(0, -3);
+    const hashedName = `${baseName}.${hash}.js`;
+    const outputPath = join(GENERATED_JS_DIR, hashedName);
+    writeFileSync(outputPath, sourceBuffer);
+    componentMap.set(entry, hashedName);
+    console.log(`  ✓ ${outputPath}`);
+  }
+
+  const entrySource = readFileSync(join('js', 'components.js'), 'utf8');
+  const rewrittenEntry = entrySource.replace(
+    /(import\s+["'])\.\/components\/([^"']+\.js)(["'])/g,
+    (match, prefix, fileName, suffix) => {
+      const hashedName = componentMap.get(fileName);
+      if (!hashedName) {
+        throw new Error(`Unmatched component import in js/components.js: ${fileName}`);
+      }
+      return `${prefix}./${hashedName}${suffix}`;
+    },
+  );
+
+  if (/\.\/components\/[^"']+\.js/.test(rewrittenEntry)) {
+    throw new Error('Unhashed ./components/*.js import survived in generated components entrypoint');
+  }
+
+  const entryBuffer = Buffer.from(rewrittenEntry, 'utf8');
+  const entryHash = createHash('sha256').update(entryBuffer).digest('hex').slice(0, 10);
+  const entryFileName = `components.${entryHash}.js`;
+  const entryOutputPath = join(GENERATED_JS_DIR, entryFileName);
+  writeFileSync(entryOutputPath, entryBuffer);
+  console.log(`  ✓ ${entryOutputPath}`);
+
+  return entryFileName;
+}
+
+function rewriteHtmlReferences({ fontCssFileName, styleCssFileName, componentsJsFileName }) {
+  const replacements = [
+    [
+      /((?:href|src)\s*=\s*["'])\/css\/generated-fonts(?:\.[0-9a-f]+)?\.css(["'])/gi,
+      `$1/css/${fontCssFileName}$2`,
+    ],
+    [
+      /((?:href|src)\s*=\s*["'])\/css\/style(?:\.[0-9a-f]+)?\.css(["'])/gi,
+      `$1/css/${styleCssFileName}$2`,
+    ],
+    [
+      /((?:href|src)\s*=\s*["'])\/js\/(?:generated\/)?components(?:\.[0-9a-f]+)?\.js(["'])/gi,
+      `$1/js/generated/${componentsJsFileName}$2`,
+    ],
+  ];
+
   const htmlFiles = [GENERATED_INDEX_FILE, ...walkHtmlFiles(GENERATED_POSTS_DIR)].filter(p => existsSync(p));
-  const pattern = /((?:href|src)\s*=\s*["'])\/css\/generated-fonts(?:\.[0-9a-f]+)?\.css(["'])/gi;
   for (const filePath of htmlFiles) {
     const original = readFileSync(filePath, 'utf8');
-    const rewritten = original.replace(pattern, `$1${hashedHref}$2`);
+    let rewritten = original;
+    for (const [pattern, replacement] of replacements) {
+      rewritten = rewritten.replace(pattern, replacement);
+    }
     if (rewritten !== original) {
       writeFileSync(filePath, rewritten);
     }
@@ -180,29 +254,43 @@ function rewriteHtmlReferences(cssFileName) {
 
 function verifyNoBareRefs() {
   const htmlFiles = [GENERATED_INDEX_FILE, ...walkHtmlFiles(GENERATED_POSTS_DIR)].filter(p => existsSync(p));
-  const barePattern = /(?:^|[^A-Za-z0-9._-])\/css\/generated-fonts\.css(?:[^A-Za-z0-9._-]|$)/g;
+  const bareChecks = [
+    ['/css/generated-fonts.css', /(?:^|[^A-Za-z0-9._-])\/css\/generated-fonts\.css(?:[^A-Za-z0-9._-]|$)/g],
+    ['/css/style.css', /(?:^|[^A-Za-z0-9._-])\/css\/style\.css(?:[^A-Za-z0-9._-]|$)/g],
+    ['/js/components.js', /(?:^|[^A-Za-z0-9._-])\/js\/components\.js(?:[^A-Za-z0-9._-]|$)/g],
+  ];
+
   for (const filePath of htmlFiles) {
     const content = readFileSync(filePath, 'utf8');
-    const matches = content.match(barePattern);
-    if (matches && matches.length > 0) {
-      throw new Error(`Bare /css/generated-fonts.css reference survived in ${filePath} (${matches.length} match(es))`);
+    for (const [label, pattern] of bareChecks) {
+      const matches = content.match(pattern);
+      if (matches && matches.length > 0) {
+        throw new Error(`Bare ${label} reference survived in ${filePath} (${matches.length} match(es))`);
+      }
     }
   }
 }
 
-function verifyExactlyOneHashedRef(cssFileName) {
+function verifyExactlyOneHashedRef({ fontCssFileName, styleCssFileName, componentsJsFileName }) {
   const htmlFiles = [GENERATED_INDEX_FILE, ...walkHtmlFiles(GENERATED_POSTS_DIR)].filter(p => existsSync(p));
-  const needle = `href="/css/${cssFileName}"`;
+  const needles = [
+    `href="/css/${fontCssFileName}"`,
+    `href="/css/${styleCssFileName}"`,
+    `src="/js/generated/${componentsJsFileName}"`,
+  ];
+
   for (const filePath of htmlFiles) {
     const content = readFileSync(filePath, 'utf8');
-    let count = 0;
-    let idx = 0;
-    while ((idx = content.indexOf(needle, idx)) !== -1) {
-      count += 1;
-      idx += needle.length;
-    }
-    if (count !== 1) {
-      throw new Error(`Expected exactly one ${needle} in ${filePath}, found ${count}`);
+    for (const needle of needles) {
+      let count = 0;
+      let idx = 0;
+      while ((idx = content.indexOf(needle, idx)) !== -1) {
+        count += 1;
+        idx += needle.length;
+      }
+      if (count !== 1) {
+        throw new Error(`Expected exactly one ${needle} in ${filePath}, found ${count}`);
+      }
     }
   }
 }
@@ -215,10 +303,16 @@ async function main() {
   const glyphCount = [...text].length;
 
   console.log(`\nSubsetting fonts from ${glyphCount} unique characters...`);
-  const cssFileName = await generateSubsetFonts(text);
-  rewriteHtmlReferences(cssFileName);
+  const fontCssFileName = await generateSubsetFonts(text);
+
+  console.log('\nHashing static CSS/JS assets...');
+  const styleCssFileName = generateHashedStyle();
+  const componentsJsFileName = generateHashedScripts();
+
+  const hashedAssets = { fontCssFileName, styleCssFileName, componentsJsFileName };
+  rewriteHtmlReferences(hashedAssets);
   verifyNoBareRefs();
-  verifyExactlyOneHashedRef(cssFileName);
+  verifyExactlyOneHashedRef(hashedAssets);
 }
 
 main().catch((error) => {
